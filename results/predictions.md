@@ -25,8 +25,7 @@
 
 ## Study 2 (Milestone 1): Label Efficiency (10% vs 100% of TRAIN Labels)
 
-- **Author:** *(Fill in member name before running)*
-- **Date written:** *(YYYY-MM-DD)*
+- **Author:** *(Fady)*
 
 ### Predictions and Reasoning
 - At **100% of TRAIN labels (~11,388 images)**, the end-to-end **fine-tuned VAE encoder** and the **supervised baseline** (same encoder architecture trained from scratch) should both substantially outperform the frozen **linear probe**, because pixel-reconstruction features prioritise background colour/brightness rather than fine-grained discriminative cues (e.g., flat-coated vs. curly-coated retriever).
@@ -37,17 +36,31 @@
 ## Milestone 2 Pre-Study Predictions *(To Be Committed Before Each M2 Study)*
 
 ### Study 3 (Milestone 2): Three Advanced Classifiers (Residual CNN vs Efficient CNN vs ViT)
-- **Author:** *(TBD before running M2.1)*
+- **Author:** *(Rogger)*
 - **Prediction:** *(Commit before running M2.1)*
+- I expect the Residual CNN (ResNet) to achieve the highest VAL macro-F1 because residual skip connections stabilise gradient flow and provide strong translation-equivariant inductive bias on ~11,388 64×64 images trained from scratch.
+The Efficient CNN (MobileNet/EfficientNet-style with depthwise separable convolutions and inverted bottlenecks) should finish a close second with noticeably fewer parameters, lower peak GPU memory, and faster inference.
+The small Vision Transformer (ViT) trained from scratch will likely finish third, because self-attention lacks convolutional inductive bias and typically requires larger datasets or stronger pretraining to outperform CNNs at 64×64 resolution—though it may show lower overfitting on global-shape classes like crash helmet or butternut squash.
+All three should substantially beat the Milestone 1 frozen-encoder probes and likely beat the simpler 4-layer supervised baseline, while still trailing the ImageNet-pretrained ResNet-18 reference on TEST.
 
 ### Study 4 (Milestone 2): Five Optimisers Study (SGD+Nesterov, RMSprop, Adam, AdamW, NAdam)
-- **Author:** *(TBD before running M2.2)*
+- **Author:** *(Fady)*
 - **Prediction:** *(Commit before running M2.2)*
+- AdamW should achieve the best mean VAL macro-F1 over three seeds because decoupled weight decay regularises better than standard Adam's L2 coupling, especially on an 11.4k-image subset.
+Adam and NAdam should reach 90% of their best VAL accuracy in the fewest steps due to adaptive per-parameter learning rates, with NAdam slightly faster early on thanks to Nesterov lookahead.
+SGD with Nesterov momentum will be the most sensitive to learning rate and take more steps to converge, but at its best learning rate and momentum it may close the gap or even match AdamW in final generalisation.
+RMSprop should sit between SGD and Adam in both convergence speed and final accuracy.
 
 ### Study 5 (Milestone 2): VAE vs. VAE-GAN Generation & Representation
-- **Author:** *(TBD before running M2.4)*
+- **Author:** *(Bola)*
 - **Prediction:** *(Commit before running M2.4)*
+- Adding a scratch discriminator should produce noticeably sharper reconstructions and generated samples, significantly lowering FID and KID compared to the pure L2-trained VAE, because the adversarial loss pushes outputs away from blurry conditional averages.
+However, the pure VAE may achieve a slightly lower pixel-wise MSE on VAL (since MSE is directly what the VAE optimises).
+For downstream representation quality, I expect the VAE-GAN encoder linear probe to perform slightly better than (or roughly tie) the vanilla VAE encoder, because the discriminator encourages higher-level semantic features (fur texture, object edges) beyond low-frequency pixel colour.
+I expect adversarial training to be less stable than the VAE, with potential risk of the discriminator overpowering the decoder early or partial mode collapse.
 
 ### Study 6 (Milestone 2): Generated Images as Training Data (Ratios 0, 0.25, 0.5, 1.0)
-- **Author:** *(TBD before running M2.5)*
+- **Author:** *(Rogger)*
 - **Prediction:** *(Commit before running M2.5)*
+- At 10% of TRAIN labels (~1,139 real images), small synthetic ratios (0.25 or 0.5) may give a modest improvement or neutral effect by increasing sample diversity, but ratio 1.0 could hurt if synthetic samples are blurry or off-class (introducing label noise).
+At 100% of TRAIN labels (~11,388 real images), adding VAE-GAN samples will likely make little difference or slightly hurt both classifiers, because real 64×64 ImageNet images already contain far higher fidelity and diversity than a generator trained on the same 11.4k images can synthesise.
