@@ -1,0 +1,27 @@
+{
+  "team": "Team T12",
+  "course": "CSE473: Computational Intelligence",
+  "term": "Fall 2026",
+  "institution": "Ain Shams University, Faculty of Engineering, Mechatronics Engineering Department",
+  "image_size": [64, 64],
+  "channels": 3,
+  "color_space": "RGB",
+  "val_fraction": 0.10,
+  "label_efficiency_fraction": 0.10,
+  "default_seed": 473,
+  "label_efficiency_seeds": [473, 474, 475],
+  "resize_policy": "Convert every image to RGB (handling grayscale L/LA and CMYK), center-crop to square along the shorter side, and resize with Bicubic interpolation to 64x64.",
+  "excluded_files": [],
+  "classes": [
+    {"label": 0, "wnid": "n01667778", "name": "terrapin"},
+    {"label": 1, "wnid": "n01855032", "name": "red-breasted merganser"},
+    {"label": 2, "wnid": "n02099267", "name": "flat-coated retriever"},
+    {"label": 3, "wnid": "n02099429", "name": "curly-coated retriever"},
+    {"label": 4, "wnid": "n02115913", "name": "dhole"},
+    {"label": 5, "wnid": "n03000684", "name": "chain saw"},
+    {"label": 6, "wnid": "n03127747", "name": "crash helmet"},
+    {"label": 7, "wnid": "n03496892", "name": "harvester"},
+    {"label": 8, "wnid": "n04557648", "name": "water bottle"},
+    {"label": 9, "wnid": "n07717556", "name": "butternut squash"}
+  ]
+}

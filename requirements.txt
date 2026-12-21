@@ -1,0 +1,17 @@
+# Core deep learning (Colab T4 compatible)
+torch>=2.1.0
+torchvision>=0.16.0
+
+# Scientific computing & data
+numpy>=1.24.0
+pillow>=10.0.0
+pandas>=2.0.0
+scikit-learn>=1.3.0
+umap-learn>=0.5.5
+
+# Visualisation
+matplotlib>=3.8.0
+seaborn>=0.13.0
+
+# Testing
+pytest>=7.4.0

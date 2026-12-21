@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Raw ImageNet images, single-array dataset, and model checkpoints (kept in cloud storage)
+T12_Splits/train/
+T12_Splits/val/
+T12_Splits/test/
+data/raw/
+results/data/*.npz
+results/checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.tar
+*.tar.gz
+*.zip
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

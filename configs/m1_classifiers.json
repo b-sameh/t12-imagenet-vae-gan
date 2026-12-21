@@ -1,0 +1,62 @@
+{
+  "study": "Milestone 1 — Classification with the VAE Encoder & Label Efficiency",
+  "protocol": {
+    "max_trials_per_model": 8,
+    "max_steps": 3000,
+    "eval_every_steps": 100,
+    "early_stopping_patience": 6,
+    "early_stopping_metric": "val_macro_f1",
+    "batch_size": 128,
+    "default_seed": 473,
+    "label_efficiency_fraction": 0.10,
+    "label_efficiency_seeds": [473, 474, 475],
+    "augmentation": {
+      "random_horizontal_flip_p": 0.5,
+      "random_crop_padding": 4,
+      "color_jitter": [0.1, 0.1, 0.1, 0.02]
+    },
+    "probe_note": "Frozen-encoder probes (linear & 1-hidden-layer MLP) are trained on cached un-augmented posterior means mu(x) from the selected VAE encoder."
+  },
+  "models": {
+    "linear_probe": {
+      "type": "linear_probe",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.01, "weight_decay": 0.0001},
+        {"trial_id": "t02", "lr": 0.003, "weight_decay": 0.0001},
+        {"trial_id": "t03", "lr": 0.001, "weight_decay": 0.001}
+      ]
+    },
+    "mlp_probe": {
+      "type": "mlp_probe",
+      "trials": [
+        {"trial_id": "t01", "hidden_dim": 256, "dropout": 0.2, "lr": 0.003, "weight_decay": 0.0001},
+        {"trial_id": "t02", "hidden_dim": 256, "dropout": 0.3, "lr": 0.001, "weight_decay": 0.001},
+        {"trial_id": "t03", "hidden_dim": 512, "dropout": 0.3, "lr": 0.001, "weight_decay": 0.001}
+      ]
+    },
+    "finetuned_encoder": {
+      "type": "finetuned_encoder",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.001, "weight_decay": 0.0001, "dropout": 0.2},
+        {"trial_id": "t02", "lr": 0.0003, "weight_decay": 0.001, "dropout": 0.3},
+        {"trial_id": "t03", "lr": 0.0005, "weight_decay": 0.0005, "dropout": 0.2}
+      ]
+    },
+    "supervised_baseline": {
+      "type": "supervised_baseline",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.001, "weight_decay": 0.0001, "dropout": 0.2},
+        {"trial_id": "t02", "lr": 0.0003, "weight_decay": 0.001, "dropout": 0.3},
+        {"trial_id": "t03", "lr": 0.0005, "weight_decay": 0.0005, "dropout": 0.2}
+      ]
+    },
+    "pretrained_resnet18": {
+      "type": "pretrained_resnet18",
+      "input_size": 224,
+      "note": "ImageNet-1k pretrained upper reference (optimistic on VAL; compare with other models on TEST only).",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.0003, "weight_decay": 0.0001}
+      ]
+    }
+  }
+}
