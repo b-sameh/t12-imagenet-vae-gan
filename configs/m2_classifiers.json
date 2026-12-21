@@ -1,0 +1,50 @@
+{
+  "study": "Milestone 2.1 — Three Advanced Classifiers (Residual CNN, Efficient CNN, Small ViT)",
+  "protocol": {
+    "max_trials_per_model": 8,
+    "max_steps": 3000,
+    "eval_every_steps": 100,
+    "early_stopping_patience": 6,
+    "early_stopping_metric": "val_macro_f1",
+    "batch_size": 128,
+    "default_seed": 473,
+    "augmentation": {
+      "random_horizontal_flip_p": 0.5,
+      "random_crop_padding": 4,
+      "color_jitter": [0.1, 0.1, 0.1, 0.02]
+    },
+    "note": "Identical augmentation, step budget, early stopping, and <=8 trials per model as Milestone 1. All trained from random initialisation (no pretrained weights)."
+  },
+  "models": {
+    "resnet_small": {
+      "family": "Residual CNN",
+      "description": "4-stage Pre/Post-activation ResNet adapted to 64x64 (3x3 stem, stride 1, BasicBlocks with skip connections)",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.001, "weight_decay": 0.0001, "base_channels": 32, "dropout": 0.1},
+        {"trial_id": "t02", "lr": 0.0005, "weight_decay": 0.0005, "base_channels": 32, "dropout": 0.2},
+        {"trial_id": "t03", "lr": 0.001, "weight_decay": 0.001, "base_channels": 48, "dropout": 0.2},
+        {"trial_id": "t04", "lr": 0.0003, "weight_decay": 0.0001, "base_channels": 48, "dropout": 0.1}
+      ]
+    },
+    "efficient_cnn": {
+      "family": "Efficient CNN",
+      "description": "MobileNetV2/EfficientNet-inspired network with inverted residuals (MBConv), depthwise separable convolutions, and Squeeze-and-Excitation blocks",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.001, "weight_decay": 0.0001, "width_mult": 1.0, "dropout": 0.2},
+        {"trial_id": "t02", "lr": 0.002, "weight_decay": 0.0001, "width_mult": 1.0, "dropout": 0.2},
+        {"trial_id": "t03", "lr": 0.001, "weight_decay": 0.0005, "width_mult": 1.25, "dropout": 0.3},
+        {"trial_id": "t04", "lr": 0.0005, "weight_decay": 0.0001, "width_mult": 1.25, "dropout": 0.2}
+      ]
+    },
+    "vit_small": {
+      "family": "Vision Transformer",
+      "description": "Small ViT adapted for 64x64 images (patch_size=8 -> 64 tokens, learnable positional embeddings, pre-norm MHSA + GELU MLP)",
+      "trials": [
+        {"trial_id": "t01", "lr": 0.0005, "weight_decay": 0.05, "embed_dim": 192, "depth": 6, "num_heads": 6, "dropout": 0.1},
+        {"trial_id": "t02", "lr": 0.0003, "weight_decay": 0.05, "embed_dim": 192, "depth": 6, "num_heads": 6, "dropout": 0.2},
+        {"trial_id": "t03", "lr": 0.0005, "weight_decay": 0.01, "embed_dim": 256, "depth": 6, "num_heads": 8, "dropout": 0.1},
+        {"trial_id": "t04", "lr": 0.001, "weight_decay": 0.05, "embed_dim": 192, "depth": 4, "num_heads": 6, "dropout": 0.1}
+      ]
+    }
+  }
+}
