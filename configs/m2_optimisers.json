@@ -1,0 +1,49 @@
+{
+  "study": "Milestone 2.2 — Five Optimisers Controlled Study (7 runs per optimiser, 3 seeds for best)",
+  "protocol": {
+    "max_steps": 3000,
+    "eval_every_steps": 100,
+    "early_stopping_patience": 6,
+    "batch_size": 128,
+    "sweep_seed": 473,
+    "confirm_seeds": [473, 474, 475],
+    "augmentation": {
+      "random_horizontal_flip_p": 0.5,
+      "random_crop_padding": 4,
+      "color_jitter": [0.1, 0.1, 0.1, 0.02]
+    },
+    "note": "Sweep 5 LRs on log scale with default key setting; then at best LR try 2 other values of key setting (do not cross -> 7 runs per optimiser). Repeat best setting of each optimiser with 2 more seeds (3 total). Does NOT count toward 8-trial limit."
+  },
+  "optimisers": {
+    "sgd_nesterov": {
+      "lrs": [0.001, 0.003, 0.01, 0.03, 0.1],
+      "key_param": "momentum",
+      "default_params": {"momentum": 0.9, "nesterov": true, "weight_decay": 0.0},
+      "alt_values": [0.5, 0.95]
+    },
+    "rmsprop": {
+      "lrs": [0.0001, 0.0003, 0.001, 0.003, 0.01],
+      "key_param": "momentum",
+      "default_params": {"alpha": 0.99, "eps": 1e-8, "momentum": 0.0, "weight_decay": 0.0},
+      "alt_values": [0.5, 0.9]
+    },
+    "adam": {
+      "lrs": [0.0001, 0.0003, 0.001, 0.003, 0.01],
+      "key_param": "beta2",
+      "default_params": {"beta1": 0.9, "beta2": 0.999, "eps": 1e-8, "weight_decay": 0.0},
+      "alt_values": [0.95, 0.99]
+    },
+    "adamw": {
+      "lrs": [0.0001, 0.0003, 0.001, 0.003, 0.01],
+      "key_param": "weight_decay",
+      "default_params": {"beta1": 0.9, "beta2": 0.999, "eps": 1e-8, "weight_decay": 0.01},
+      "alt_values": [0.001, 0.05]
+    },
+    "nadam": {
+      "lrs": [0.0001, 0.0003, 0.001, 0.003, 0.01],
+      "key_param": "beta2",
+      "default_params": {"beta1": 0.9, "beta2": 0.999, "eps": 1e-8, "weight_decay": 0.0},
+      "alt_values": [0.95, 0.99]
+    }
+  }
+}
