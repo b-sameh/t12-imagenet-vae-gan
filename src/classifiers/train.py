@@ -10,7 +10,9 @@ Key protocol guarantees:
 """
 from __future__ import annotations
 
+import gc
 import itertools
+import json
 import time
 import traceback
 from pathlib import Path
@@ -87,9 +89,18 @@ def train_classifier_step_budget(
     resume_ckpt = ckpt_dir / f"{run_id}_last.pt"
     best_ckpt = ckpt_dir / f"{run_id}_best.pt"
 
+    if run_json.is_file() and best_ckpt.is_file():
+        existing = json.loads(run_json.read_text(encoding="utf-8"))
+        if existing.get("status") == "completed":
+            vm = existing.get("val_metrics") or {}
+            print(f"[{run_id}] Skipping (already completed) | VAL acc={vm.get('top1_acc', 0):.4f} F1={vm.get('macro_f1', 0):.4f}", flush=True)
+            return existing
+
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, max_steps))
     criterion = nn.CrossEntropyLoss()
+    use_amp = device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     step = 0
     best_val_f1 = -1.0
@@ -137,12 +148,14 @@ def train_classifier_step_budget(
             yb = yb.to(device)
 
             optimizer.zero_grad(set_to_none=True)
-            logits = model(xb)
-            loss = criterion(logits, yb)
+            with torch.amp.autocast("cuda", enabled=use_amp):
+                logits = model(xb)
+                loss = criterion(logits, yb)
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss at step {step + 1}: {loss.item()}")
-            loss.backward()
-            optimizer.step()
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
             scheduler.step()
 
             step += 1
@@ -240,8 +253,14 @@ def train_classifier_step_budget(
         write_run_record(run_json, record)
         print(
             f"[{run_id}] Done (step={step}) | VAL acc={best_val_metrics.get('top1_acc', 0):.4f} "
-            f"F1={best_val_metrics.get('macro_f1', 0):.4f} | inf={inf_ms:.3f} ms/img"
+            f"F1={best_val_metrics.get('macro_f1', 0):.4f} | inf={inf_ms:.3f} ms/img",
+            flush=True,
         )
+        del optimizer, scheduler, scaler
+        model.to("cpu")
+        if device.type == "cuda":
+            gc.collect()
+            torch.cuda.empty_cache()
         return record
 
     except Exception as exc:

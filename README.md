@@ -2,7 +2,9 @@
 
 **Ain Shams University — Faculty of Engineering — Mechatronics Engineering Department (Fall 2026)**
 
-This repository contains the complete, reproducible codebase for **Milestone 1 (Encoder & Classification)** and is structured to extend cleanly step-by-step into **Milestone 2 (Advanced Classifiers, Optimiser Study, Generation, VAE-GAN, and Synthetic Augmentation)**.
+**Private GitHub Repository:** `https://github.com/b-sameh/t12-imagenet-vae-gan`
+
+This repository contains the complete, reproducible end-to-end PyTorch codebase for **Milestone 1 (Dataset, Scratch Conv-VAE, Latent Space Diagnostics, Downstream Classifiers & 10% Label Efficiency)** and **Milestone 2 (Advanced Classifiers, Five-Optimiser Study + From-Scratch AdamW, VAE Decoder Generation & 10k FID/KID, Scratch VAE-GAN, Synthetic Data Augmentation, and Consolidated Compute Cost Registry)**.
 
 ---
 
@@ -28,36 +30,41 @@ This repository contains the complete, reproducible codebase for **Milestone 1 (
 
 ```text
 t12-imagenet-vae-gan/
-├── configs/                 # Team T12 card, 6-run VAE study, M1 classifier protocol
-├── notebooks/               # Colab-ready notebooks for every Milestone 1 stage
-├── report/                  # Milestone 1 report template (all required sections)
+├── configs/                 # Team T12 card, 6-run VAE study, M1/M2 classifier & optimiser protocols
+├── notebooks/               # Colab/local notebooks for every M1 (01–04) and M2 (01–05) stage
+├── report/                  # Report templates and final consolidated PDF report
 ├── results/
-│   ├── data/                # Tracked split index files (train/val/10% indices, metadata)
-│   ├── runs/                # One JSON record per training run (includes verified M1 VAE runs)
-│   ├── figures/             # Generated figures (includes verified M1 VAE figures)
-│   ├── checkpoints.csv      # SHA-256 hashes & Google Drive links for all model checkpoints
+│   ├── data/                # Tracked split index files (train/val/test/10% indices, metadata)
+│   ├── runs/                # Deterministic JSON run records for every M1 & M2 run
+│   ├── figures/             # Generated plots, reconstructions, latent diagnostics, and grids
+│   ├── checkpoints.csv      # SHA-256 hashes & cloud URLs for all listed checkpoints
 │   ├── predictions.md       # Pre-registered hypotheses committed before each main study
 │   ├── selected_vae.json    # Chosen canonical VAE (`vae_z128`)
-│   └── table_1_2.{csv,md}   # Verified Milestone 1 Table 1.2
-├── scripts/                 # CLI entry points (`build_dataset.py`)
+│   ├── selected_m2_classifier.json
+│   ├── selected_m2_optimiser.json
+│   └── table_*.csv          # Verified Tables 1.1–1.4 and 2.1–2.6
+├── scripts/                 # Dataset builder CLI (`build_dataset.py`, `build_dataset_hf64.py`)
 ├── src/
 │   ├── common/              # Constants, data loading, 10% subset, shared augmentations, metrics, tracking
 │   ├── data/                # Reproducible subset builder (raw ImageNet or T12_Splits) + Table 1.1
 │   ├── vae/                 # Scratch Conv-VAE, resumable trainer, evaluator, 6-run study
-│   ├── latent/              # t-SNE/UMAP projections, active-unit traversals, interpolations, overlap analysis
-│   ├── classifiers/         # Linear/MLP probes, fine-tuned encoder, supervised baseline, pretrained ResNet-18
-│   └── eval/                # Single unified checkpoint evaluator + git contribution report generator
-└── tests/                   # Unit tests for dataset, VAE, classifiers, and protocol compliance
+│   ├── latent/              # t-SNE/UMAP projections, active-unit traversals, SLERP interpolations, overlap
+│   ├── classifiers/         # M1 probes/baselines/ResNet-18 + M2.1 ResNet-Small, EfficientCNN, Small ViT
+│   ├── optimisers/          # M2.2 5-optimiser controlled study + from-scratch CustomAdamW
+│   ├── generation/          # M2.3 prior & class-conditional sampling, 10k-sample FID/KID, agreement
+│   ├── vaegan/              # M2.4 scratch spectral-norm discriminator, VAE-GAN trainer, comparison
+│   ├── augmentation/        # M2.5 synthetic data augmentation study (ratios 0, 0.25, 0.5, 1.0)
+│   └── eval/                # Unified checkpoint evaluator (`eval_checkpoint`), cost table (`build_cost_table`), git contribution
+└── tests/                   # Unit tests covering M1 & M2 modules, CustomAdamW, FID/KID, VAE-GAN, augmentation
 ```
 
 ---
 
-## 1. Rebuilding the Subset from Raw ImageNet-1k Files
+## 1. Rebuilding the Subset (`results/data/dataset.npz`)
 
-Images and `dataset.npz` are kept out of git (`.gitignore`). To rebuild `results/data/dataset.npz`, all split index files (including the fixed-seed 10% TRAIN subset `train_10pct_idx.json`), `results/table_1_1.csv`, and `results/figures/dataset_class_examples.png`:
+Raw ImageNet images, `dataset.npz`, and `*.pt` checkpoints are excluded via `.gitignore`. To rebuild `results/data/dataset.npz`, all split index files, `results/table_1_1.csv`, and `results/figures/dataset_class_examples.png`:
 
 ```bash
-# From raw ILSVRC-2012 folders (e.g. in a Kaggle notebook with ImageNet attached):
 PYTHONPATH=src python scripts/build_dataset.py \
   --mode raw \
   --raw-train-dir /path/to/imagenet/train \
@@ -65,74 +72,120 @@ PYTHONPATH=src python scripts/build_dataset.py \
   --val-gt-csv /path/to/imagenet/val_ground_truth.csv \
   --output-dir results/data \
   --results-dir results
-
-# Or from pre-extracted T12_Splits/:
-PYTHONPATH=src python scripts/build_dataset.py --mode splits --splits-dir T12_Splits
 ```
 
 ---
 
-## 2. Running & Reproducing Milestone 1
+## 2. Running & Reproducing Milestone 1 & Milestone 2
 
-### A. Reproduce Table 1.2 (Controlled 6-Run VAE Study)
-All 6 runs (`default`, `z32`, `z128`, `beta0.25`, `beta4`, `warmup_off`) are already completed and recorded in `results/runs/vae_*.json` with `vae_z128` selected (`VAL Neg-ELBO = 262.58`, `128/128` active units). To re-run or resume on Colab T4:
-
+### M1.1 — Controlled 6-Run VAE Study (`table_1_2.csv`)
 ```bash
 PYTHONPATH=src python -m vae.run_study \
   --config configs/vae_study.json \
   --member Bola \
   --data results/data/dataset.npz \
-  --ckpt-dir /content/drive/MyDrive/CSE473_T12/checkpoints/vae
+  --ckpt-dir results/checkpoints/vae
 ```
 
-### B. Latent Space Analysis (Milestone 1.2)
+### M1.2 — Latent Space Diagnostics
 ```bash
 PYTHONPATH=src python -m latent.analyze \
-  --checkpoint /path/to/vae_z128_final.pt \
+  --checkpoint results/checkpoints/vae_z128_final.pt \
   --data results/data/dataset.npz \
   --results-dir results
 ```
 
-### C. Classifiers & 10% Label Efficiency (Milestone 1.3 — Tables 1.3 & 1.4)
+### M1.3 — Downstream Classifiers & 10% Label Efficiency (`table_1_3.csv`, `table_1_4.csv`)
 ```bash
-# Model selection on VAL (TEST untouched):
 PYTHONPATH=src python -m classifiers.run_m1_classifiers \
   --config configs/m1_classifiers.json \
   --data results/data/dataset.npz \
-  --vae-checkpoint /path/to/vae_z128_final.pt \
-  --ckpt-dir /content/drive/MyDrive/CSE473_T12/checkpoints/m1_classifiers
-
-# Add --eval-test ONLY once all VAL decisions are finalised!
+  --vae-checkpoint results/checkpoints/vae_z128_final.pt \
+  --ckpt-dir results/checkpoints/m1_classifiers \
+  --eval-test
 ```
 
-### D. Reproduce Any Listed Checkpoint on VAL or TEST (Oral Assessment)
+### M2.1 — Three Advanced Scratch Classifiers (`table_2_1.csv`)
 ```bash
+PYTHONPATH=src python -m classifiers.run_m2_classifiers \
+  --config configs/m2_classifiers.json \
+  --data results/data/dataset.npz \
+  --results-dir results \
+  --ckpt-dir results/checkpoints/m2_classifiers \
+  --eval-test
+```
+
+### M2.2 — Five-Optimiser Controlled Study (`table_2_2.csv`)
+```bash
+PYTHONPATH=src python -m optimisers.run_optimiser_study \
+  --config configs/m2_optimisers.json \
+  --selected-classifier results/selected_m2_classifier.json \
+  --data results/data/dataset.npz \
+  --results-dir results \
+  --ckpt-dir results/checkpoints/m2_optimisers \
+  --eval-test
+```
+
+### M2.3 — VAE Decoder Generation & 10k-Sample FID/KID (`table_2_3.csv`)
+```bash
+PYTHONPATH=src python -m generation.generate \
+  --model-tag vae \
+  --checkpoint results/checkpoints/vae_z128_final.pt \
+  --data results/data/dataset.npz \
+  --best-classifier-json results/selected_m2_optimiser.json \
+  --n-samples 10000 \
+  --results-dir results
+```
+
+### M2.4 — Scratch VAE-GAN Training, Generation & Side-by-Side Comparison (`table_2_3.csv`, `table_2_4.csv`)
+```bash
+PYTHONPATH=src python -m vaegan.train \
+  --vae-checkpoint results/checkpoints/vae_z128_final.pt \
+  --data results/data/dataset.npz \
+  --epochs 30 --fid-every 10 --fid-samples 2048 \
+  --results-dir results --ckpt-dir results/checkpoints/vaegan
+
+PYTHONPATH=src python -m generation.generate \
+  --model-tag vae_gan \
+  --checkpoint results/checkpoints/vaegan/m2_vaegan_default_final.pt \
+  --data results/data/dataset.npz \
+  --best-classifier-json results/selected_m2_optimiser.json \
+  --n-samples 10000 --results-dir results
+
+PYTHONPATH=src python -m vaegan.compare_vae_vaegan \
+  --vae-checkpoint results/checkpoints/vae_z128_final.pt \
+  --vaegan-checkpoint results/checkpoints/vaegan/m2_vaegan_default_final.pt \
+  --data results/data/dataset.npz \
+  --results-dir results --ckpt-dir results/checkpoints/vaegan --eval-test
+```
+
+### M2.5 & M2.6 — Synthetic Augmentation & Consolidated Cost Table (`table_2_5.csv`, `table_2_6.csv`)
+```bash
+PYTHONPATH=src python -m augmentation.run_synthetic_aug \
+  --data results/data/dataset.npz \
+  --vae-checkpoint results/checkpoints/vae_z128_final.pt \
+  --vaegan-checkpoint results/checkpoints/vaegan/m2_vaegan_default_final.pt \
+  --selected-optimiser results/selected_m2_optimiser.json \
+  --results-dir results --eval-test
+
+PYTHONPATH=src python -m eval.build_cost_table \
+  --runs-dir results/runs --output results/table_2_6.csv
+```
+
+---
+
+## 3. Oral Assessment Verification, Contribution Report & Unit Tests
+
+```bash
+# Reproduce any listed checkpoint on VAL or TEST (with SHA-256 verification):
 PYTHONPATH=src python -m eval.eval_checkpoint \
   --model-id vae_z128 \
-  --checkpoint /path/to/vae_z128_final.pt \
-  --split val \
-  --data results/data/dataset.npz
-```
+  --checkpoint results/checkpoints/vae_z128_final.pt \
+  --split val --data results/data/dataset.npz
 
-### E. Generate Git Contribution Report & Weekly Commit Chart
-```bash
+# Generate Git Contribution Table & Weekly Commit Chart:
 PYTHONPATH=src python -m eval.git_contribution --repo . --output-dir results
+
+# Run all unit tests:
+PYTHONPATH=src python -m unittest discover -s tests -v
 ```
-
----
-
-## 3. Running Unit Tests
-
-```bash
-python -m unittest discover -s tests -v
-```
-
----
-
-## 4. Next: Milestone 2 Step-by-Step Roadmap
-
-1. **M2.1 — Three Advanced Classifiers** (Residual CNN, Efficient CNN, Small ViT for 64×64) — `src/classifiers/m2_models.py`
-2. **M2.2 — Five Optimisers Study** (SGD+Nesterov, RMSprop, Adam, AdamW, NAdam + from-scratch optimiser verification)
-3. **M2.3 — Generation with the VAE Decoder** (prior + class-conditional sampling, 10k-sample FID/KID vs TRAIN, classifier agreement)
-4. **M2.4 — VAE-GAN** (scratch discriminator, adversarial + reconstruction training, stability log, VAE vs VAE-GAN comparison)
-5. **M2.5 — Generated Images as Training Data** (synthetic ratios `0, 0.25, 0.5, 1.0` at 10% and 100% labels)

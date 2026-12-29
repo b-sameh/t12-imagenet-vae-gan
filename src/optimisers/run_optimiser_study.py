@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-import itertools
+import gc
 import json
 import statistics
 import time
@@ -23,17 +23,11 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+import torch.nn.functional as F
 
 from classifiers.m2_models import build_m2_classifier
-from classifiers.train import evaluate_classifier
-from common.data import (
-    T12ImageDataset,
-    compute_train_channel_stats,
-    get_shared_image_transforms,
-    load_dataset_arrays,
-)
-from common.metrics import count_parameters, measure_inference_time_ms
+from common.data import compute_train_channel_stats, load_dataset_arrays
+from common.metrics import compute_classification_metrics, count_parameters, measure_inference_time_ms
 from common.tracking import get_git_commit, get_gpu_name, set_seed, sha256_file, upsert_checkpoint_row, write_run_record
 
 
@@ -93,6 +87,125 @@ def steps_to_90pct_best_acc(history: list[dict]) -> int:
     return int(history[-1]["step"])
 
 
+def _rgb_to_hsv(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    r, g, b = x[:, 0], x[:, 1], x[:, 2]
+    maxc, max_idx = x.max(dim=1)
+    minc = x.min(dim=1).values
+    delta = maxc - minc
+    eps = 1e-7
+    h = torch.zeros_like(maxc)
+    mask = delta > eps
+    rm = mask & (max_idx == 0)
+    gm = mask & (max_idx == 1)
+    bm = mask & (max_idx == 2)
+    h[rm] = (((g[rm] - b[rm]) / (delta[rm] + eps)) % 6.0) / 6.0
+    h[gm] = (((b[gm] - r[gm]) / (delta[gm] + eps)) + 2.0) / 6.0
+    h[bm] = (((r[bm] - g[bm]) / (delta[bm] + eps)) + 4.0) / 6.0
+    s = torch.where(maxc > eps, delta / (maxc + eps), torch.zeros_like(maxc))
+    return h, s, maxc
+
+
+def _hsv_to_rgb(h: torch.Tensor, s: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    h6 = (h % 1.0) * 6.0
+    i = torch.floor(h6).long() % 6
+    f = h6 - torch.floor(h6)
+    p = v * (1.0 - s)
+    q = v * (1.0 - f * s)
+    t = v * (1.0 - (1.0 - f) * s)
+    r = torch.where(i == 0, v, torch.where(i == 1, q, torch.where(i == 2, p, torch.where(i == 3, p, torch.where(i == 4, t, v)))))
+    g = torch.where(i == 0, t, torch.where(i == 1, v, torch.where(i == 2, v, torch.where(i == 3, q, torch.where(i == 4, p, p)))))
+    b = torch.where(i == 0, p, torch.where(i == 1, p, torch.where(i == 2, t, torch.where(i == 3, v, torch.where(i == 4, v, q)))))
+    return torch.stack([r, g, b], dim=1)
+
+
+def apply_shared_batch_augment(
+    x_u8_nchw: torch.Tensor,
+    mean_t: torch.Tensor,
+    std_t: torch.Tensor,
+    aug_cfg: dict,
+) -> torch.Tensor:
+    """Vectorized per-image equivalent of get_shared_image_transforms on GPU/CPU tensors.
+
+    Applies independently per image in the batch:
+      1. RandomCrop(64, padding=4, padding_mode='reflect')
+      2. RandomHorizontalFlip(p=0.5)
+      3. ColorJitter(brightness, contrast, saturation, hue)
+      4. Normalize(train_mean, train_std)
+    """
+    x = x_u8_nchw.float().div_(255.0)
+    bsz, _, h, w = x.shape
+    dev = x.device
+
+    pad = int(aug_cfg.get("random_crop_padding", 4))
+    if pad > 0:
+        x_pad = F.pad(x, (pad, pad, pad, pad), mode="reflect")
+        max_off = 2 * pad + 1
+        tops = torch.randint(0, max_off, (bsz,), device=dev)
+        lefts = torch.randint(0, max_off, (bsz,), device=dev)
+        row_idx = tops[:, None, None] + torch.arange(h, device=dev)[None, :, None]
+        col_idx = lefts[:, None, None] + torch.arange(w, device=dev)[None, None, :]
+        batch_idx = torch.arange(bsz, device=dev)[:, None, None]
+        x = x_pad.permute(0, 2, 3, 1)[batch_idx, row_idx, col_idx].permute(0, 3, 1, 2).contiguous()
+
+    flip_p = float(aug_cfg.get("random_horizontal_flip_p", 0.5))
+    if flip_p > 0:
+        flip_mask = torch.rand(bsz, device=dev) < flip_p
+        x = torch.where(flip_mask[:, None, None, None], x.flip(-1), x)
+
+    cj = aug_cfg.get("color_jitter")
+    if cj and len(cj) == 4:
+        br, ct, sat, hu = float(cj[0]), float(cj[1]), float(cj[2]), float(cj[3])
+        if br > 0:
+            bf = (1.0 - br) + (2.0 * br) * torch.rand(bsz, 1, 1, 1, device=dev)
+            x = (x * bf).clamp_(0.0, 1.0)
+        if ct > 0:
+            cf = (1.0 - ct) + (2.0 * ct) * torch.rand(bsz, 1, 1, 1, device=dev)
+            gray_mean = (0.2989 * x[:, 0:1] + 0.5870 * x[:, 1:2] + 0.1140 * x[:, 2:3]).mean(dim=(2, 3), keepdim=True)
+            x = (x * cf + gray_mean * (1.0 - cf)).clamp_(0.0, 1.0)
+        if sat > 0:
+            sf = (1.0 - sat) + (2.0 * sat) * torch.rand(bsz, 1, 1, 1, device=dev)
+            gray = 0.2989 * x[:, 0:1] + 0.5870 * x[:, 1:2] + 0.1140 * x[:, 2:3]
+            x = (x * sf + gray * (1.0 - sf)).clamp_(0.0, 1.0)
+        if hu > 0:
+            hf = (-hu) + (2.0 * hu) * torch.rand(bsz, 1, 1, device=dev)
+            hh, ss, vv = _rgb_to_hsv(x)
+            x = _hsv_to_rgb((hh + hf) % 1.0, ss, vv).clamp_(0.0, 1.0)
+
+    return (x - mean_t) / std_t
+
+
+@torch.no_grad()
+def evaluate_tensor_split(
+    model: nn.Module,
+    x_norm: torch.Tensor,
+    y_t: torch.Tensor,
+    batch_size: int,
+    device: torch.device,
+) -> dict[str, object]:
+    model.eval()
+    criterion = nn.CrossEntropyLoss()
+    y_true: list[int] = []
+    y_pred: list[int] = []
+    loss_sum = 0.0
+    n_total = len(y_t)
+    use_cuda = device.type == "cuda"
+    amp_dtype = torch.bfloat16 if (use_cuda and torch.cuda.is_bf16_supported()) else torch.float16
+    for start in range(0, n_total, batch_size):
+        xb = x_norm[start : start + batch_size].to(device, non_blocking=True)
+        yb = y_t[start : start + batch_size].to(device, non_blocking=True)
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+            logits = model(xb)
+            loss = criterion(logits, yb)
+        preds = logits.argmax(dim=1)
+        bsz = yb.size(0)
+        loss_sum += float(loss.item()) * bsz
+        y_true.extend(yb.cpu().tolist())
+        y_pred.extend(preds.cpu().tolist())
+    metrics = compute_classification_metrics(y_true, y_pred)
+    metrics["loss"] = float(loss_sum / max(1, n_total))
+    return metrics
+
+
 def train_one_opt_run(
     *,
     run_id: str,
@@ -101,8 +214,14 @@ def train_one_opt_run(
     opt_name: str,
     lr: float,
     hp: dict,
-    train_loader: DataLoader,
-    val_loader: DataLoader,
+    x_train_u8: torch.Tensor,
+    y_train_t: torch.Tensor,
+    x_val_norm: torch.Tensor,
+    y_val_t: torch.Tensor,
+    mean_t: torch.Tensor,
+    std_t: torch.Tensor,
+    aug_cfg: dict,
+    batch_size: int,
     device: torch.device,
     max_steps: int,
     eval_every: int,
@@ -112,14 +231,30 @@ def train_one_opt_run(
     results_dir: Path,
     ckpt_dir: Path,
 ) -> dict:
+    run_json = results_dir / "runs" / f"{run_id}.json"
+    best_ckpt = ckpt_dir / f"{run_id}_best.pt"
+    if run_json.is_file() and best_ckpt.is_file():
+        existing = json.loads(run_json.read_text(encoding="utf-8"))
+        if existing.get("status") in ("completed", "failed"):
+            vm = existing.get("val_metrics") or {}
+            print(f"[{run_id}] Skipping (already {existing['status']}): VAL acc={vm.get('top1_acc', 0):.4f} F1={vm.get('macro_f1', 0):.4f}", flush=True)
+            return existing
+
     set_seed(seed)
+    use_cuda = device.type == "cuda"
+    use_bf16 = use_cuda and torch.cuda.is_bf16_supported()
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=(use_cuda and not use_bf16))
+    if use_cuda:
+        torch.backends.cudnn.benchmark = True
     model = build_m2_classifier(model_name, model_cfg).to(device)
+    if use_cuda:
+        model = model.to(memory_format=torch.channels_last)
     param_counts = count_parameters(model)
     optimizer = build_optimiser(opt_name, model.parameters(), lr=lr, hp=hp)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, max_steps))
     criterion = nn.CrossEntropyLoss()
 
-    best_ckpt = ckpt_dir / f"{run_id}_best.pt"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
@@ -131,27 +266,45 @@ def train_one_opt_run(
     no_improve = 0
     history: list[dict] = []
 
-    train_iter = itertools.cycle(train_loader)
+    n_train = len(y_train_t)
+    perm = torch.randperm(n_train, device=x_train_u8.device)
+    cursor = 0
     loss_sum = 0.0
     n_acc = 0
 
     while step < max_steps and no_improve < patience:
         model.train()
-        xb, yb = next(train_iter)
-        xb, yb = xb.to(device), yb.to(device)
+        if cursor + batch_size > n_train:
+            perm = torch.randperm(n_train, device=x_train_u8.device)
+            cursor = 0
+        idx = perm[cursor : cursor + batch_size]
+        cursor += batch_size
+
+        xb_u8 = x_train_u8[idx].to(device, non_blocking=True)
+        yb = y_train_t[idx].to(device, non_blocking=True)
+        xb = apply_shared_batch_augment(xb_u8, mean_t, std_t, aug_cfg)
+        if use_cuda:
+            xb = xb.to(memory_format=torch.channels_last)
+
         optimizer.zero_grad(set_to_none=True)
-        loss = criterion(model(xb), yb)
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+            loss = criterion(model(xb), yb)
         if not torch.isfinite(loss):
             break
-        loss.backward()
-        optimizer.step()
+        if scaler.is_enabled():
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
+        else:
+            loss.backward()
+            optimizer.step()
         scheduler.step()
         step += 1
         loss_sum += float(loss.item())
         n_acc += 1
 
         if step % eval_every == 0 or step == max_steps:
-            vm = evaluate_classifier(model, val_loader, device)
+            vm = evaluate_tensor_split(model, x_val_norm, y_val_t, batch_size, device)
             vf1 = float(vm["macro_f1"])
             history.append(
                 {
@@ -182,9 +335,9 @@ def train_one_opt_run(
     peak_mb = torch.cuda.max_memory_allocated(device) / (1024.0 ** 2) if device.type == "cuda" else 0.0
     s90 = steps_to_90pct_best_acc(history)
 
-    sample_x, _ = next(iter(val_loader))
+    sample_x = x_val_norm[: min(64, len(x_val_norm))]
     model.load_state_dict(torch.load(best_ckpt, map_location=device, weights_only=False))
-    inf_ms = measure_inference_time_ms(model, sample_x[: min(64, len(sample_x))], device=device)
+    inf_ms = measure_inference_time_ms(model, sample_x, device=device)
 
     rec = {
         "run_id": run_id,
@@ -206,8 +359,12 @@ def train_one_opt_run(
         "test_metrics": None,
         "history": history,
     }
-    write_run_record(results_dir / "runs" / f"{run_id}.json", rec)
-    print(f"[{run_id}] VAL acc={best_metrics.get('top1_acc', 0):.4f} F1={best_metrics.get('macro_f1', 0):.4f} s90={s90}")
+    write_run_record(run_json, rec)
+    print(f"[{run_id}] VAL acc={best_metrics.get('top1_acc', 0):.4f} F1={best_metrics.get('macro_f1', 0):.4f} s90={s90} ({elapsed:.1f}s)", flush=True)
+    del model, optimizer, scheduler
+    if device.type == "cuda":
+        gc.collect()
+        torch.cuda.empty_cache()
     return rec
 
 
@@ -291,16 +448,25 @@ def main(argv: list[str] | None = None) -> int:
 
     arrays = load_dataset_arrays(args.data, include_test=args.eval_test)
     tr_mean, tr_std = compute_train_channel_stats(arrays["x_train"])
-    tf_tr = get_shared_image_transforms(True, tr_mean, tr_std, image_size=64, aug_cfg=aug_cfg)
-    tf_va = get_shared_image_transforms(False, tr_mean, tr_std, image_size=64)
+    mean_t = torch.tensor(tr_mean, dtype=torch.float32, device=dev).view(1, 3, 1, 1)
+    std_t = torch.tensor(tr_std, dtype=torch.float32, device=dev).view(1, 3, 1, 1)
 
-    dl_tr = DataLoader(T12ImageDataset(arrays["x_train"], arrays["y_train"], transform=tf_tr), batch_size=batch_size, shuffle=True)
-    dl_va = DataLoader(T12ImageDataset(arrays["x_val"], arrays["y_val"], transform=tf_va), batch_size=batch_size, shuffle=False)
-    dl_te = (
-        DataLoader(T12ImageDataset(arrays["x_test"], arrays["y_test"], transform=tf_va), batch_size=batch_size, shuffle=False)
-        if args.eval_test
-        else None
-    )
+    # Keep uint8 TRAIN tensors (~140 MB) on device for fast batched GPU augmentation
+    x_train_u8 = torch.from_numpy(arrays["x_train"]).permute(0, 3, 1, 2).contiguous().to(dev)
+    y_train_t = torch.from_numpy(arrays["y_train"]).long().to(dev)
+
+    x_val_norm = (
+        torch.from_numpy(arrays["x_val"]).permute(0, 3, 1, 2).contiguous().to(dev).float().div_(255.0) - mean_t
+    ) / std_t
+    y_val_t = torch.from_numpy(arrays["y_val"]).long().to(dev)
+
+    x_test_norm = None
+    y_test_t = None
+    if args.eval_test:
+        x_test_norm = (
+            torch.from_numpy(arrays["x_test"]).permute(0, 3, 1, 2).contiguous().to(dev).float().div_(255.0) - mean_t
+        ) / std_t
+        y_test_t = torch.from_numpy(arrays["y_test"]).long().to(dev)
 
     lr_sweep_plot: dict[str, list[tuple[float, float]]] = {}
     best_curve_plot: dict[str, dict] = {}
@@ -319,14 +485,16 @@ def main(argv: list[str] | None = None) -> int:
             rec = train_one_opt_run(
                 run_id=run_id, model_name=model_name, model_cfg=model_cfg,
                 opt_name=opt_name, lr=float(lr), hp=defaults,
-                train_loader=dl_tr, val_loader=dl_va, device=dev,
+                x_train_u8=x_train_u8, y_train_t=y_train_t,
+                x_val_norm=x_val_norm, y_val_t=y_val_t,
+                mean_t=mean_t, std_t=std_t, aug_cfg=aug_cfg, batch_size=batch_size, device=dev,
                 max_steps=max_steps, eval_every=eval_every, patience=patience,
                 seed=sweep_seed, member=args.member, results_dir=args.results_dir, ckpt_dir=ckpt_dir,
             )
             lr_runs.append((float(lr), dict(defaults), rec))
-            lr_pts.append((float(lr), float(rec["val_metrics"].get("top1_acc", 0.0))))
+            lr_pts.append((float(lr), float((rec.get("val_metrics") or {}).get("top1_acc", 0.0))))
         lr_sweep_plot[opt_name] = lr_pts
-        best_lr, _, best_lr_rec = max(lr_runs, key=lambda x: float(x[2]["val_metrics"].get("macro_f1", -1.0)))
+        best_lr, _, best_lr_rec = max(lr_runs, key=lambda x: float((x[2].get("val_metrics") or {}).get("macro_f1", -1.0)))
 
         # Sensitivity to LR = max(acc) - min(acc) across the 5 LRs
         accs_lr = [p[1] for p in lr_pts]
@@ -340,13 +508,15 @@ def main(argv: list[str] | None = None) -> int:
             rec = train_one_opt_run(
                 run_id=run_id, model_name=model_name, model_cfg=model_cfg,
                 opt_name=opt_name, lr=best_lr, hp=hp_alt,
-                train_loader=dl_tr, val_loader=dl_va, device=dev,
+                x_train_u8=x_train_u8, y_train_t=y_train_t,
+                x_val_norm=x_val_norm, y_val_t=y_val_t,
+                mean_t=mean_t, std_t=std_t, aug_cfg=aug_cfg, batch_size=batch_size, device=dev,
                 max_steps=max_steps, eval_every=eval_every, patience=patience,
                 seed=sweep_seed, member=args.member, results_dir=args.results_dir, ckpt_dir=ckpt_dir,
             )
             key_runs.append((best_lr, hp_alt, rec))
 
-        chosen_lr, chosen_hp, chosen_rec0 = max(key_runs, key=lambda x: float(x[2]["val_metrics"].get("macro_f1", -1.0)))
+        chosen_lr, chosen_hp, chosen_rec0 = max(key_runs, key=lambda x: float((x[2].get("val_metrics") or {}).get("macro_f1", -1.0)))
 
         # 3. Repeat best setting with 2 more seeds (3 total)
         seed_recs = [chosen_rec0]
@@ -357,19 +527,21 @@ def main(argv: list[str] | None = None) -> int:
             rec = train_one_opt_run(
                 run_id=run_id, model_name=model_name, model_cfg=model_cfg,
                 opt_name=opt_name, lr=chosen_lr, hp=chosen_hp,
-                train_loader=dl_tr, val_loader=dl_va, device=dev,
+                x_train_u8=x_train_u8, y_train_t=y_train_t,
+                x_val_norm=x_val_norm, y_val_t=y_val_t,
+                mean_t=mean_t, std_t=std_t, aug_cfg=aug_cfg, batch_size=batch_size, device=dev,
                 max_steps=max_steps, eval_every=eval_every, patience=patience,
                 seed=s, member=args.member, results_dir=args.results_dir, ckpt_dir=ckpt_dir,
             )
             seed_recs.append(rec)
 
-        best_seed_rec = max(seed_recs, key=lambda r: float(r["val_metrics"].get("macro_f1", -1.0)))
+        best_seed_rec = max(seed_recs, key=lambda r: float((r.get("val_metrics") or {}).get("macro_f1", -1.0)))
         best_curve_plot[opt_name] = best_seed_rec
 
-        val_accs = [float(r["val_metrics"]["top1_acc"]) for r in seed_recs]
-        val_f1s = [float(r["val_metrics"]["macro_f1"]) for r in seed_recs]
-        s90s = [float(r["steps_to_90pct_best_acc"]) for r in seed_recs]
-        times = [float(r["time_s"]) for r in seed_recs]
+        val_accs = [float((r.get("val_metrics") or {}).get("top1_acc", 0.0)) for r in seed_recs]
+        val_f1s = [float((r.get("val_metrics") or {}).get("macro_f1", 0.0)) for r in seed_recs]
+        s90s = [float(r.get("steps_to_90pct_best_acc", -1)) for r in seed_recs if float(r.get("steps_to_90pct_best_acc", -1)) > 0]
+        times = [float(r.get("time_s", 0.0)) for r in seed_recs]
 
         row = {
             "optimiser": opt_name,
@@ -379,7 +551,7 @@ def main(argv: list[str] | None = None) -> int:
             "val_acc_std": f"{statistics.stdev(val_accs):.4f}" if len(val_accs) > 1 else "0.0000",
             "val_f1_mean": f"{statistics.mean(val_f1s):.4f}",
             "val_f1_std": f"{statistics.stdev(val_f1s):.4f}" if len(val_f1s) > 1 else "0.0000",
-            "steps_to_90pct_acc": f"{statistics.mean(s90s):.0f}",
+            "steps_to_90pct_acc": f"{statistics.mean(s90s):.0f}" if s90s else "-1",
             "lr_sensitivity_acc_range": f"{lr_sensitivity:.4f}",
             "time_s_mean": f"{statistics.mean(times):.1f}",
             "test_top1_acc": "",
@@ -398,10 +570,10 @@ def main(argv: list[str] | None = None) -> int:
     best_overall["overall_best"] = "YES"
     win_rec = best_overall["_best_seed_rec"]
 
-    if args.eval_test and dl_te is not None:
+    if args.eval_test and x_test_norm is not None and y_test_t is not None:
         model = build_m2_classifier(model_name, model_cfg).to(dev)
         model.load_state_dict(torch.load(win_rec["checkpoint_path"], map_location=dev, weights_only=False))
-        tm = evaluate_classifier(model, dl_te, dev)
+        tm = evaluate_tensor_split(model, x_test_norm, y_test_t, batch_size, dev)
         win_rec["test_metrics"] = {"top1_acc": tm["top1_acc"], "macro_f1": tm["macro_f1"], "loss": tm["loss"]}
         best_overall["test_top1_acc"] = f"{tm['top1_acc']:.4f}"
         best_overall["test_macro_f1"] = f"{tm['macro_f1']:.4f}"
@@ -456,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
 
     plot_lr_sensitivity(lr_sweep_plot, args.results_dir / "figures" / "m2_optimiser_lr_sensitivity.png")
     plot_best_curves(best_curve_plot, args.results_dir / "figures" / "m2_optimiser_best_curves.png")
-    print(f"M2.2 complete! Best optimiser: {best_overall['optimiser']} (mean VAL F1={best_overall['val_f1_mean']})")
+    print(f"M2.2 complete! Best optimiser: {best_overall['optimiser']} (mean VAL F1={best_overall['val_f1_mean']})", flush=True)
     return 0
 
 

@@ -1,7 +1,10 @@
-model_id,milestone,member,latent_dim,checkpoint_file,sha256,cloud_url,chosen
-vae_default,M1,Bola,64,vae_default_final.pt,83cdd89df888787303ef5cbb8761aee8e59a15e80f498a21432645070c564d28,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
-vae_z32,M1,Bola,32,vae_z32_final.pt,85e328b766fde363e42bba51b757e830db1090c154f8ab87219fd356d519f6d9,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
-vae_z128,M1,Bola,128,vae_z128_final.pt,3c1c652890a9df4735f563e79ff4ac0eb61c99df043d5fd25be6a0e0379e63d3,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,YES
-vae_beta0.25,M1,Bola,64,vae_beta0.25_final.pt,23c587dfe5e295772bacf59f021fcdf6d61d0fd41baa7c28987503cc793046f8,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
-vae_beta4,M1,Bola,64,vae_beta4_final.pt,c115dc209b316ecdc8b1d17b5d075a969c7091b805208f387b437e76c09499f4,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
-vae_warmup_off,M1,Bola,64,vae_warmup_off_final.pt,d463133af9b162de74a49d5446e1743306039afcf9be9b7addc8c81b375dab72,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
+model_id,milestone,member,model_type,latent_dim,checkpoint_file,sha256,cloud_url,chosen
+vae_default,M1,Bola,,64,vae_default_final.pt,83cdd89df888787303ef5cbb8761aee8e59a15e80f498a21432645070c564d28,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
+vae_z32,M1,Bola,,32,vae_z32_final.pt,85e328b766fde363e42bba51b757e830db1090c154f8ab87219fd356d519f6d9,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
+vae_z128,M1,Bola,,128,vae_z128_final.pt,3c1c652890a9df4735f563e79ff4ac0eb61c99df043d5fd25be6a0e0379e63d3,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,YES
+vae_beta0.25,M1,Bola,,64,vae_beta0.25_final.pt,23c587dfe5e295772bacf59f021fcdf6d61d0fd41baa7c28987503cc793046f8,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
+vae_beta4,M1,Bola,,64,vae_beta4_final.pt,c115dc209b316ecdc8b1d17b5d075a969c7091b805208f387b437e76c09499f4,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
+vae_warmup_off,M1,Bola,,64,vae_warmup_off_final.pt,d463133af9b162de74a49d5446e1743306039afcf9be9b7addc8c81b375dab72,https://drive.google.com/drive/folders/1jIowvV_l4pK7qoiIGQnYb5iiPVcF7jYq?usp=sharing,NO
+m2_resnet_small_t04,M2.1,Rogger,resnet_small,,m2_resnet_small_t04_best.pt,25a724c903a5bea34f58fb0379f97c6b4d1ade7e0f9eadfbf5c28fd0fcf53358,<upload-to-drive>,YES
+m2_efficient_cnn_t02,M2.1,Rogger,efficient_cnn,,m2_efficient_cnn_t02_best.pt,a7b763ccb48286670f744caaa828076ded7794a76354cfabe892f2354250b1aa,<upload-to-drive>,YES
+m2_vit_small_t03,M2.1,Rogger,vit_small,,m2_vit_small_t03_best.pt,88193830a806318dd4d724b591fa326551c4e7c98107c960f1670c9bf8bc8187,<upload-to-drive>,YES
