@@ -1,0 +1,4 @@
+milestone,model,best_run_id,val_top1_acc,val_macro_f1,test_top1_acc,test_macro_f1,n_params,time_s,inference_ms_per_image,peak_gpu_mb,selected_for_m2
+M2.1,resnet_small,m2_resnet_small_t04,0.7526,0.7516,0.7560,0.7539,6288442,589.8,0.4421,2226.9,YES
+M2.1,efficient_cnn,m2_efficient_cnn_t02,0.7249,0.7234,0.6960,0.6954,1232430,335.0,0.2789,4693.1,
+M2.1,vit_small,m2_vit_small_t03,0.6245,0.6192,0.6120,0.6045,3232010,120.1,0.1290,511.2,

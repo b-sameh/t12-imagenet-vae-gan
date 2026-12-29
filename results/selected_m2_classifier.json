@@ -1,0 +1,147 @@
+{
+  "model_name": "resnet_small",
+  "family": "Residual CNN",
+  "best_run_id": "m2_resnet_small_t04",
+  "model_config": {
+    "trial_id": "t04",
+    "lr": 0.0003,
+    "weight_decay": 0.0001,
+    "base_channels": 48,
+    "dropout": 0.1
+  },
+  "val_metrics": {
+    "top1_acc": 0.7525691699604743,
+    "macro_f1": 0.7515886584991988,
+    "loss": 0.969122279550247,
+    "best_step": 2500
+  },
+  "test_metrics": {
+    "top1_acc": 0.756,
+    "macro_f1": 0.753901011641064,
+    "loss": 1.0026159858703614,
+    "confusion_matrix": [
+      [
+        39,
+        1,
+        2,
+        1,
+        1,
+        1,
+        2,
+        2,
+        1,
+        0
+      ],
+      [
+        2,
+        44,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        2,
+        0
+      ],
+      [
+        3,
+        0,
+        36,
+        9,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        3,
+        0,
+        15,
+        25,
+        2,
+        3,
+        0,
+        1,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        1,
+        0,
+        46,
+        1,
+        0,
+        0,
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        1,
+        1,
+        1,
+        37,
+        3,
+        1,
+        2,
+        1
+      ],
+      [
+        0,
+        0,
+        2,
+        1,
+        0,
+        2,
+        38,
+        2,
+        4,
+        1
+      ],
+      [
+        1,
+        0,
+        0,
+        0,
+        1,
+        2,
+        1,
+        43,
+        1,
+        1
+      ],
+      [
+        3,
+        2,
+        3,
+        2,
+        0,
+        7,
+        3,
+        1,
+        27,
+        2
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        4,
+        43
+      ]
+    ]
+  },
+  "checkpoint_path": "C:\\Users\\roger\\.gemini\\antigravity\\scratch\\t12-imagenet-vae-gan\\results\\checkpoints\\m2_classifiers\\m2_resnet_small_t04_best.pt",
+  "checkpoint_sha256": "25a724c903a5bea34f58fb0379f97c6b4d1ade7e0f9eadfbf5c28fd0fcf53358"
+}

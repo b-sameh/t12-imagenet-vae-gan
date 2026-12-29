@@ -19,6 +19,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
+from classifiers.m2_models import build_m2_classifier
 from classifiers.models import (
     EncoderClassifier,
     LinearProbe,
@@ -82,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     state_dict = raw["model"] if isinstance(raw, dict) and "model" in raw else raw
 
     model_type = row.get("model_type") or ("vae" if args.model_id.startswith("vae_") else "")
-    if model_type == "vae" or args.model_id.startswith("vae_"):
+    if model_type in ("vae", "vae_gan") or args.model_id.startswith("vae_"):
         latent_dim = int(row.get("latent_dim") or state_dict["encoder.fc_mu.weight"].shape[0])
         model = VAE(latent_dim=latent_dim).to(dev)
         model.load_state_dict(state_dict)
@@ -113,6 +114,24 @@ def main(argv: list[str] | None = None) -> int:
             model = build_pretrained_resnet18().to(dev)
             model.load_state_dict(state_dict)
             tf = get_shared_image_transforms(False, IMAGENET_MEAN, IMAGENET_STD, image_size=224)
+            loader = DataLoader(T12ImageDataset(x_eval_u8, y_eval_np, transform=tf), batch_size=args.batch_size)
+        elif model_type in ("resnet_small", "efficient_cnn", "vit_small"):
+            model_cfg: dict = {}
+            run_json = args.checkpoints_csv.parent / "runs" / f"{args.model_id}.json"
+            if run_json.is_file():
+                rec = json.loads(run_json.read_text(encoding="utf-8"))
+                model_cfg = dict(rec.get("config") or {})
+            sel_clf_json = args.checkpoints_csv.parent / "selected_m2_classifier.json"
+            if not any(k in model_cfg for k in ("base_channels", "width_mult", "embed_dim")) and sel_clf_json.is_file():
+                sel = json.loads(sel_clf_json.read_text(encoding="utf-8"))
+                if sel.get("model_name") == model_type:
+                    model_cfg.update(sel.get("model_config") or {})
+            if model_type == "resnet_small" and "base_channels" not in model_cfg and "stem.0.weight" in state_dict:
+                model_cfg["base_channels"] = int(state_dict["stem.0.weight"].shape[0])
+            model = build_m2_classifier(model_type, model_cfg).to(dev)
+            model.load_state_dict(state_dict)
+            mean, std = compute_train_channel_stats(arrays["x_train"])
+            tf = get_shared_image_transforms(False, mean, std, image_size=64)
             loader = DataLoader(T12ImageDataset(x_eval_u8, y_eval_np, transform=tf), batch_size=args.batch_size)
         else:
             raise ValueError(f"Unsupported model_type {model_type!r} for model_id {args.model_id!r}")

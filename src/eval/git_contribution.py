@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import subprocess
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -174,13 +175,84 @@ def write_contribution_report(members: dict[str, dict], output_dir: Path) -> Non
         print("[warn] matplotlib not installed; skipped weekly_commits_per_member.png")
 
 
+def parse_github_history(repo_slug: str, gh_bin: str = "gh") -> dict[str, dict]:
+    """Parse commit history directly from GitHub REST API via `gh api` (when local git is unavailable)."""
+    raw_list = subprocess.check_output(
+        [gh_bin, "api", "--paginate", f"repos/{repo_slug}/commits?per_page=100"],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    commits = json.loads(raw_list)
+    members: dict[str, dict] = defaultdict(
+        lambda: {
+            "commits": 0,
+            "active_days": set(),
+            "weeks": Counter(),
+            "code_added": 0,
+            "code_removed": 0,
+            "nb_added": 0,
+            "nb_removed": 0,
+            "other_added": 0,
+            "other_removed": 0,
+            "file_touches": Counter(),
+        }
+    )
+
+    for c in commits:
+        if len(c.get("parents") or []) > 1:
+            continue  # match --no-merges
+        sha = c["sha"]
+        detail_raw = subprocess.check_output(
+            [gh_bin, "api", f"repos/{repo_slug}/commits/{sha}"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        detail = json.loads(detail_raw)
+        commit_info = detail.get("commit", {})
+        author_info = commit_info.get("author", {})
+        author = author_info.get("name") or (detail.get("author") or {}).get("login") or "unknown"
+        date_str = str(author_info.get("date", ""))[:10]
+        m = members[author]
+        m["commits"] += 1
+        if date_str:
+            m["active_days"].add(date_str)
+            dt = datetime.strptime(date_str, "%Y-%m-%d")
+            iso_year, iso_week, _ = dt.isocalendar()
+            m["weeks"][f"{iso_year}-W{iso_week:02d}"] += 1
+
+        for f in detail.get("files") or []:
+            fpath = f.get("filename", "")
+            add_n = int(f.get("additions", 0))
+            rem_n = int(f.get("deletions", 0))
+            ext = Path(fpath).suffix.lower()
+            m["file_touches"][fpath] += add_n + rem_n + 1
+            if ext in CODE_EXTS:
+                m["code_added"] += add_n
+                m["code_removed"] += rem_n
+            elif ext in NOTEBOOK_EXTS:
+                m["nb_added"] += add_n
+                m["nb_removed"] += rem_n
+            else:
+                m["other_added"] += add_n
+                m["other_removed"] += rem_n
+
+    return dict(members)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Generate git contribution table and weekly commit chart.")
     p.add_argument("--repo", type=Path, default=Path("."))
+    p.add_argument("--github-repo", default=None, help="Optional GitHub owner/repo slug (uses `gh api` if local git is absent)")
+    p.add_argument("--gh-bin", default="gh", help="Path to GitHub CLI executable")
     p.add_argument("--output-dir", type=Path, default=Path("results"))
     args = p.parse_args(argv)
 
-    members = parse_git_history(args.repo)
+    if args.github_repo:
+        members = parse_github_history(args.github_repo, gh_bin=args.gh_bin)
+    else:
+        members = parse_git_history(args.repo)
     write_contribution_report(members, args.output_dir)
     print(f"Wrote contribution report for {len(members)} member(s) to {args.output_dir}")
     return 0
